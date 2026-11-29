@@ -766,7 +766,31 @@ class Yue2CliRunner(BaseRunner):
         env.pop("COLUMNS", None)
         if self.config.offline_mode:
             env["HF_HUB_OFFLINE"] = "1"
+        # yue2 resolves --vae=standard / --vae=legacy against
+        # $YUE2_KIT/models/YuE2-Vae[-legacy]. Without YUE2_KIT it falls back to
+        # a folder relative to the installed package (venv/lib/pythonX.Y), which
+        # never holds the weights, and then to the Hugging Face repo id - which
+        # fails outright in offline mode. Point it at the folder setup downloaded
+        # the weights into.
+        if "YUE2_KIT" not in env:
+            kit = self._kit_root()
+            if kit is not None:
+                env["YUE2_KIT"] = str(kit)
         return env
+
+    def _kit_root(self) -> Path | None:
+        """The folder whose ``models/`` holds the bundled weights."""
+        if self.config.model_path:
+            model_parent = Path(self.config.model_path).expanduser().parent
+            if model_parent.name == "models" and model_parent.is_dir():
+                return model_parent.parent
+        try:
+            from ..config import get_config
+
+            models = get_config().runtime_dir / "models"
+        except Exception:  # noqa: BLE001 - never block a run on this
+            return None
+        return models.parent if models.is_dir() else None
 
     async def generate(
         self, request: GenerationRequest, output_dir: Path
