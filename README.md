@@ -298,6 +298,21 @@ To add it later, run setup again and answer yes — or, with Ollama installed,
 When it is not installed, the app says so in one quiet line where the writer
 would be. Nothing errors, and no other feature is affected.
 
+**Using llama.cpp instead of Ollama**
+
+If you already run llama.cpp's `llama-server`, the writer can use it. Add two
+lines to `.env` in the project root and start SongForge again:
+
+```
+SONGFORGE_OLLAMA_URL=http://127.0.0.1:8080
+SONGFORGE_LYRICS_BACKEND=llamacpp
+```
+
+Then pick one of the server's models under Settings → Lyrics writer. In router
+mode (several models, loaded on demand) SongForge unloads every loaded model
+before a render, as it does with Ollama. A server started with a single
+`--model` cannot unload, so leave room for YuE2 beside it.
+
 **Using it**
 
 - **Write for me** on any lyrics box opens the writer. Describe what the song is

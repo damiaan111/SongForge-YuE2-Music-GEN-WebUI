@@ -6,6 +6,7 @@ Runtime-editable preferences live in the database - see ``models.AppSettings``.
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 from pathlib import Path
 
 from pydantic import field_validator
@@ -44,6 +45,11 @@ class Config(BaseSettings):
     # so an editable URL would let anyone point the backend at arbitrary hosts.
     # Only loopback addresses are accepted.
     ollama_url: str = "http://127.0.0.1:11434"
+    # Which API the server at ollama_url speaks: "ollama" (default), or
+    # "llamacpp" for llama.cpp's llama-server (OpenAI-compatible
+    # /v1/chat/completions; in router mode its models are loaded and unloaded
+    # through /models/load and /models/unload).
+    lyrics_backend: Literal["ollama", "llamacpp"] = "ollama"
 
     # --- storage ----------------------------------------------------------
     runtime_dir: Path = PROJECT_ROOT / "runtime"
