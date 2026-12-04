@@ -543,8 +543,8 @@ export default function CreatePage() {
                   }}
                   hint={
                     <span>
-                      Length follows the lyrics — four to six lines per section is about
-                      half a minute of music.
+                      Length follows the lyrics — mostly the number of sections. Four to
+                      six lines per section is 20 to 30 seconds of music.
                     </span>
                   }
                 />

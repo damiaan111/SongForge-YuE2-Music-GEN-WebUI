@@ -40,15 +40,15 @@ Every mile the same
         <Figures
           rows={[
             ["Lines per section", "4 to 6"],
-            ["Length of one section", "about 30 seconds"],
-            ["Sections in a 3 minute song", "6 or 7"],
+            ["Length of one section", "20 to 30 seconds"],
+            ["Sections in a 3 minute song", "about 8"],
             ["Hard ceiling for one render", "6:00"],
           ]}
         />
         <p className="mt-3">
-          Because a section is roughly half a minute, the section count is a better
-          length control than word count. Twelve sections is already a six-minute song,
-          whatever you do with the lines.
+          The section count is a better length control than word count: adding a
+          section adds more time than adding lines to one. Sections get shorter as a
+          song gets longer, so sixteen full sections is already a five-minute song.
         </p>
       </Section>
 

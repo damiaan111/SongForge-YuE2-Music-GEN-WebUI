@@ -340,7 +340,8 @@ The two cannot run at the same time on a 12 GB card: gemma4:12b takes about
   installing or rebooting can take up to two minutes.
 
 Measured on the RTX 3060: a three-minute song's lyrics take about 13 seconds to
-write once the model is loaded, and the requested length lands within about 5%.
+write once the model is loaded. It is asked for the number of sections and
+lines that usually renders to the length you chose.
 
 ## Using it from another device
 
@@ -527,8 +528,10 @@ memory-efficient attention on (both defaults):
 | 21 sections | 5:31 | 19.3 min | 10.8 GB |
 
 Memory stays flat as songs get longer; time grows a little faster than length.
-Length follows the lyrics - roughly 27 seconds plus one second per 8.5
-characters of lyric - and the Create page shows that estimate as you type. The
+Length follows the lyrics - mostly the number of sections, a little the number
+of words - and the Create page shows an estimate as you type. YuE2 has no length
+setting, so it is a middle value: on 19 measured renders it was within 11% half
+of the time, and within about a quarter four times out of five. The
 audio token limit defaults to 9,000 (about six minutes); for anything longer,
 raise **Audio sampling → Max tokens**, or the song is cut short and marked so.
 

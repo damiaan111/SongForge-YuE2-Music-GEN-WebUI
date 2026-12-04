@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass
 
-from .lyrics import estimate_seconds
+from .lyrics import ESTIMATE_SPREAD, estimate_seconds
 
 # yue2/protocol.py
 CONTEXT_TOKENS = 24_576
@@ -39,9 +39,10 @@ INSTRUCTION_TOKENS = 32
 CHARS_PER_TOKEN = 3.5
 
 MAX_SECONDS = MUSIC_MAX_TOKENS / TOKENS_PER_SECOND
-# Past this much of the ceiling a render is worth warning about: the estimate
-# itself is +-10% on measured renders.
-TIGHT_FRACTION = 0.85
+# Past this much of the ceiling a render is worth warning about: a song that
+# comes out as long as the estimate allows (lyrics.ESTIMATE_SPREAD) would reach
+# the ceiling.
+TIGHT_FRACTION = 1 / (1 + ESTIMATE_SPREAD)
 
 
 def estimate_tokens(text: str) -> int:
@@ -105,6 +106,8 @@ def estimate(
     context_tokens = prompt_tokens + plan_tokens + MUSIC_MAX_TOKENS
 
     clock, ceiling = format_clock(seconds), format_clock(MAX_SECONDS)
+    low = format_clock(seconds * (1 - ESTIMATE_SPREAD))
+    high = format_clock(min(MAX_SECONDS, seconds * (1 + ESTIMATE_SPREAD)))
     if context_tokens > CONTEXT_TOKENS:
         over = context_tokens - CONTEXT_TOKENS
         return Budget(
@@ -140,14 +143,15 @@ def estimate(
             seconds, MAX_SECONDS, music_tokens, MUSIC_MAX_TOKENS, prompt_tokens,
             plan_tokens, context_tokens, CONTEXT_TOKENS, "tight",
             f"About {clock} of lyrics - close to the limit",
-            f"The ceiling is {ceiling}, and this estimate is accurate to within about "
-            "10%, so the ending may still be cut.",
+            f"The ceiling is {ceiling}. YuE2 decides the real length, usually between "
+            f"{low} and {high} for these lyrics, so the ending may still be cut.",
             "Trimming one section would make the ending safe.",
         )
     return Budget(
         seconds, MAX_SECONDS, music_tokens, MUSIC_MAX_TOKENS, prompt_tokens,
         plan_tokens, context_tokens, CONTEXT_TOKENS, "ok",
         f"About {clock} of song",
-        f"Comfortably inside YuE2's {ceiling} ceiling.",
+        f"YuE2 decides the real length: usually between {low} and {high} for these "
+        f"lyrics. The ceiling is {ceiling}.",
         "",
     )

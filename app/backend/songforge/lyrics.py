@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import AsyncIterator
@@ -30,15 +31,38 @@ log = logging.getLogger("songforge.lyrics")
 
 SECTION_TAGS = ("Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Outro", "Instrumental")
 
-# Fitted to real YuE2 renders on the RTX 3060 (lyric characters excluding tags
-# -> seconds): 144 -> 44/37 s, 1708 -> 235 s, 2150 -> 295 s, 2740 -> 331 s.
-_INTRO_OUTRO_SECONDS = 27.0
-_CHARS_PER_SECOND = 8.5
-# The same renders averaged ~42 characters per sung line.
+# How long YuE2 makes a song, fitted to 19 real renders (18 on an RTX 3060,
+# one contributed from an RTX 5090; the table is in tests/test_length_model.py):
+#
+#     seconds = 2.3 * sqrt(characters) + 61 * sqrt(sections) - 65
+#
+# Both terms are square roots because length grows slower than the lyrics do:
+# a short song is mostly intro, breaks and outro, a long one is sung nearly
+# wall to wall. The formula this replaces counted characters only, in a
+# straight line. It was fitted to four renders, ran 13% short on average and
+# was off by up to 48% - a song it called 1:29 came out at 2:49.
+#
+# YuE2 has no length control, so no formula is exact: the same lyrics come out
+# differently from seed to seed. On those renders this one is within 12% half
+# of the time and within about 25% four times out of five, without leaning
+# short or long. ESTIMATE_SPREAD is that 25%.
+_SECONDS_PER_ROOT_CHARACTER = 2.3
+_SECONDS_PER_ROOT_SECTION = 61.0
+_SECONDS_OFFSET = -65.0
+# The shortest thing YuE2 has rendered here: two lines came out at 31 seconds.
+_MIN_SECONDS = 30.0
+ESTIMATE_SPREAD = 0.25
+# The renders averaged ~42 characters per sung line.
 _CHARS_PER_LINE = 42
-# Reported consistently across YuE2 prompting guides, and consistent with the
-# renders above: one tagged section becomes about half a minute of music.
-_SECONDS_PER_SECTION = 30.0
+_LINES_PER_SECTION = 4
+# The lyrics writer is not asked for more sections than this; a longer song
+# gets longer sections instead.
+_MAX_PLANNED_SECTIONS = 16
+_SECTION_TAG_RE = re.compile(r"\[[^\]]*\]")
+# Kana, CJK ideographs and Hangul: one character is a whole syllable or more,
+# where a Latin syllable takes about three letters.
+_WIDE_CHARACTER_RE = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+_WIDE_CHARACTER_WEIGHT = 3
 
 # Ceiling for the writer's own output. The per-request budget is derived from the
 # requested length (``output_token_budget``); this only bounds it. A writer that is
@@ -64,9 +88,40 @@ class LyricsBusy(LyricsUnavailable):
     """The GPU or the writer is in use."""
 
 
+def count_sections(lyrics: str) -> int:
+    """Sections the way the singer sees them: tags, else verses, else four lines each."""
+    tags = len(_SECTION_TAG_RE.findall(lyrics))
+    if tags:
+        untagged_opening = _SECTION_TAG_RE.split(lyrics, maxsplit=1)[0].strip()
+        return tags + (1 if untagged_opening else 0)
+    verses = [block for block in re.split(r"\n\s*\n", lyrics) if block.strip()]
+    if len(verses) > 1:
+        return len(verses)
+    lines = sum(1 for line in lyrics.splitlines() if line.strip())
+    return math.ceil(lines / _LINES_PER_SECTION)
+
+
+def count_characters(lyrics: str) -> int:
+    """Sung characters: tags left out, wide scripts weighted as the syllables they are."""
+    text = _SECTION_TAG_RE.sub("", lyrics).strip()
+    wide = len(_WIDE_CHARACTER_RE.findall(text))
+    return len(text) + (_WIDE_CHARACTER_WEIGHT - 1) * wide
+
+
+def seconds_for(sections: int, characters: int) -> float:
+    """The length model itself. See the constants above for where it comes from."""
+    if sections <= 0 and characters <= 0:
+        return 0.0
+    seconds = (
+        _SECONDS_PER_ROOT_CHARACTER * math.sqrt(max(0, characters))
+        + _SECONDS_PER_ROOT_SECTION * math.sqrt(max(1, sections))
+        + _SECONDS_OFFSET
+    )
+    return max(_MIN_SECONDS, seconds)
+
+
 def estimate_seconds(lyrics: str) -> float:
-    characters = len(re.sub(r"\[[^\]]*\]", "", lyrics).strip())
-    return _INTRO_OUTRO_SECONDS + characters / _CHARS_PER_SECOND
+    return seconds_for(count_sections(lyrics), count_characters(lyrics))
 
 
 @dataclass(frozen=True)
@@ -77,36 +132,56 @@ class LengthPlan:
     sections: list[str]
 
 
+def _song_body(count: int) -> list[str]:
+    """``count`` sung sections in a conventional order that ends on a chorus."""
+    if count <= 2:
+        return ["Verse", "Chorus"][:count]
+    if count == 3:
+        return ["Verse", "Verse", "Chorus"]
+    # From six sections up: a bridge and a last chorus to close.
+    closing = ["Bridge", "Chorus"] if count >= 6 else []
+    remaining = count - len(closing)
+    # Verse-chorus blocks; the later ones get a pre-chorus when there is room.
+    blocks = math.ceil(remaining / 3)
+    with_pre_chorus = remaining - 2 * blocks
+    body: list[str] = []
+    for block in range(blocks):
+        body.append("Verse")
+        if block >= blocks - with_pre_chorus:
+            body.append("Pre-Chorus")
+        body.append("Chorus")
+    return body + closing
+
+
 def plan_length(minutes: float) -> LengthPlan:
     """Characters, lines and a section outline that land near ``minutes``."""
     seconds = max(30.0, minutes * 60)
-    characters = max(120, int((seconds - _INTRO_OUTRO_SECONDS) * _CHARS_PER_SECOND))
-    lines = max(4, round(characters / _CHARS_PER_LINE))
 
-    # Build a conventional song shape until the line budget is spent. Verses and
-    # choruses are four lines, pre-choruses and bridges two to four.
-    shape = ["Intro", "Verse", "Chorus"]
-    used = 8
-    cycle = [("Verse", 4), ("Pre-Chorus", 2), ("Chorus", 4), ("Bridge", 4)]
-    index = 0
-    # A section renders to roughly 30 seconds, so more sections than that would
-    # ask for a song longer than the target no matter how short the lines are.
-    max_sections = max(3, round(seconds / _SECONDS_PER_SECTION))
-    while used + 4 <= lines and len(shape) < max_sections:
-        name, size = cycle[index % len(cycle)]
-        # A bridge only once, after the second chorus.
-        if name == "Bridge" and "Bridge" in shape:
-            index += 1
-            continue
-        if name == "Pre-Chorus" and "Pre-Chorus" not in shape and shape.count("Verse") < 2:
-            index += 1
-            continue
-        shape.append(name)
-        used += size
-        index += 1
-    if shape[-1] != "Chorus":
-        shape.append("Chorus")
-    shape.append("Outro")
+    def sung(total: int) -> int:
+        # From four sections up the song opens with an [Intro] and closes with
+        # an [Outro] that carry no lines; a three-section one has the outro only.
+        return total - 2 if total >= 4 else min(total, 2)
+
+    def typical(total: int) -> float:
+        return seconds_for(total, sung(total) * _LINES_PER_SECTION * _CHARS_PER_LINE)
+
+    # The section count whose usual length is nearest the target...
+    total = min(range(1, _MAX_PLANNED_SECTIONS + 1), key=lambda n: abs(typical(n) - seconds))
+    # ...and then lines long or short enough to land on it, two to six a section.
+    root = (seconds - _SECONDS_OFFSET - _SECONDS_PER_ROOT_SECTION * math.sqrt(total))
+    wanted = (max(0.0, root) / _SECONDS_PER_ROOT_CHARACTER) ** 2
+    lines = round(wanted / _CHARS_PER_LINE)
+    lines = max(2 * sung(total), min(6 * sung(total), lines))
+    characters = lines * _CHARS_PER_LINE
+
+    if total == 1:
+        shape = ["Verse"]
+    elif total == 2:
+        shape = ["Verse", "Chorus"]
+    elif total == 3:
+        shape = ["Verse", "Chorus", "Outro"]
+    else:
+        shape = ["Intro", *_song_body(total - 2), "Outro"]
     return LengthPlan(seconds=seconds, characters=characters, lines=lines, sections=shape)
 
 
@@ -153,7 +228,7 @@ Formatting rules - the singing model sings every word you write, so follow them 
 - [Intro], [Instrumental] and [Outro] may be left empty (no lines) for instrumental passages.
 - Below each tag, only the words to be sung. No speaker labels, no stage directions, no notes in brackets or parentheses, no "x2" or "repeat", no emojis, no markdown, no numbering.
 - Leave one blank line between sections.
-- Keep each section to 4-6 short lines: one tagged section becomes roughly half a minute of music.
+- Keep each section to 4-6 short lines: one tagged section becomes roughly 20 to 30 seconds of music.
 - When a line or the chorus returns, give it the same number of syllables as the first time, or the melody stops fitting and the words get rushed.
 
 Reply in exactly this format and nothing else:
@@ -185,7 +260,8 @@ def build_messages(request: LyricsRequest) -> list[dict[str, str]]:
             f"Target length: about {minutes_text} minutes when sung, which is roughly "
             f"{plan.lines} sung lines (about {plan.characters} characters) in total.\n"
             f"Suggested structure: {' '.join('[' + s + ']' for s in plan.sections)}\n"
-            "Keep each section to 4-6 lines."
+            "Use that many sections: the number of sections decides the length more "
+            "than the number of words does."
         )
     user = "\n".join([
         f"Language of the lyrics: {request.language.strip() or 'English'}. Write every sung line in that language.",

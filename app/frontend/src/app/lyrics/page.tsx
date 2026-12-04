@@ -25,6 +25,7 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import * as api from "@/lib/api";
+import { estimateSeconds } from "@/lib/length";
 import { useStore } from "@/lib/store";
 import type { LyricsResult } from "@/lib/types";
 import { formatDate, formatDuration } from "@/lib/utils";
@@ -55,11 +56,6 @@ function load<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-function estimateSeconds(lyrics: string): number {
-  const characters = lyrics.replace(/\[[^\]]*\]/g, "").trim().length;
-  return characters < 20 ? 0 : Math.round(27 + characters / 8.5);
 }
 
 export default function LyricsStudioPage() {

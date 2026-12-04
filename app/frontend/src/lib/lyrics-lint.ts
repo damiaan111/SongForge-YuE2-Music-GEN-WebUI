@@ -3,7 +3,7 @@
  *
  * Every rule here is something that demonstrably costs you words or timing in a
  * YuE2 render: shorthand gets sung instead of expanded, over-long sections run
- * past their planned half minute, and repeats whose syllable counts drift no
+ * past the time planned for them, and repeats whose syllable counts drift no
  * longer fit the melody the planner wrote. None of it blocks a render - these
  * are notes, not validation.
  */
@@ -126,7 +126,7 @@ export function lintLyrics(lyrics: string): LyricFinding[] {
       id: "long-section",
       severity: "note",
       message: `[${long.tag}] has ${long.lines.length} lines`,
-      why: "A section renders to roughly half a minute; four to six lines fits that.",
+      why: "A section renders to 20 to 30 seconds; four to six lines fits that.",
     });
   }
 

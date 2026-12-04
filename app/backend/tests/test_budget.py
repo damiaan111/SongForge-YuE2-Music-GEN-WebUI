@@ -11,8 +11,11 @@ from songforge import budget
 
 
 def lyrics_of_seconds(seconds: float) -> str:
-    """Lyrics whose estimate lands on ``seconds`` (27 s + characters / 8.5)."""
-    return "[Verse]\n" + "a" * max(0, int(round((seconds - 27.0) * 8.5)))
+    """Eight sections of lyrics whose estimate lands on ``seconds``."""
+    sections = 8
+    characters = ((seconds + 65 - 61 * sections ** 0.5) / 2.3) ** 2
+    each = max(1, round(characters / sections))
+    return "".join("[Verse]" + "a" * each for _ in range(sections))
 
 
 # ------------------------------------------------------------------ constants
@@ -32,20 +35,21 @@ def test_constants_match_the_installed_yue2_release() -> None:
 def test_a_normal_song_is_ok() -> None:
     result = budget.estimate("indie folk, warm female vocal", lyrics_of_seconds(180))
     assert result.verdict == "ok"
+    assert result.seconds == pytest.approx(180, abs=1)
     assert result.music_tokens == pytest.approx(180 * 25, abs=25)
-    assert "3:00" in result.headline
 
 
 def test_a_song_near_the_ceiling_is_tight() -> None:
     result = budget.estimate("pop", lyrics_of_seconds(330))
     assert result.verdict == "tight"
-    assert "6:00" in result.detail and "5:30" in result.headline
+    assert result.seconds == pytest.approx(330, abs=1)
+    assert "6:00" in result.detail and "may still be cut" in result.detail
 
 
 def test_an_overlong_song_says_what_will_be_lost() -> None:
     result = budget.estimate("pop", lyrics_of_seconds(430))
     assert result.verdict == "over_length"
-    assert "7:10" in result.headline
+    assert result.seconds == pytest.approx(430, abs=1)
     assert "will not be sung" in result.detail
     assert result.advice
 
@@ -109,7 +113,7 @@ def test_estimate_endpoint_returns_the_budget(client) -> None:
 
 def test_estimate_endpoint_needs_no_fields(client) -> None:
     body = client.post("/api/estimate", json={}).json()
-    assert body["verdict"] == "ok" and body["seconds"] == 27.0
+    assert body["verdict"] == "ok" and body["seconds"] == 0.0
 
 
 def test_estimate_endpoint_rejects_unknown_fields(client) -> None:

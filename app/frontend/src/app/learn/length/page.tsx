@@ -63,10 +63,12 @@ export default function LengthLearnPage() {
 
       <Section title="Reading the meter on Create">
         <p>
-          The meter estimates sung length from the lyrics - about 27 seconds of
-          intro and outro, plus a second for every 8.5 characters, fitted to real
-          renders on this machine. The bar is always the full six minutes, so the
-          ceiling stays visible.
+          The meter estimates the length from the lyrics: mostly from how many
+          sections there are, and a little from how many words they hold. It is
+          fitted to real renders. YuE2 has no length setting and the same lyrics
+          come out differently each time, so read it as a middle value: most songs
+          land within a quarter of it, either way. The bar is always the full six
+          minutes, so the ceiling stays visible.
         </p>
         <ul className="mt-1 list-inside list-disc space-y-1">
           <li>
@@ -75,8 +77,8 @@ export default function LengthLearnPage() {
           </li>
           <li>
             <strong className="text-ink">Close to the limit</strong> - past
-            about 5:06. The estimate is accurate to roughly 10%, so the ending may still
-            be cut.
+            about 4:48. A song that comes out a quarter longer than estimated would
+            reach the ceiling, so the ending may still be cut.
           </li>
           <li>
             <strong className="text-ink">Too long</strong> - the end of the
