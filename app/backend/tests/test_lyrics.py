@@ -221,7 +221,9 @@ def test_ensure_unloaded_waits_for_a_write_in_progress(monkeypatch) -> None:
 
 def test_warm_up_holds_the_lock_so_a_render_waits_for_it(monkeypatch) -> None:
     class SlowLoad(FakeOllama):
-        pass
+        # The warm-up request lives on the client; use the real Ollama one so
+        # the patched httpx below sees exactly what Ollama would receive.
+        warm = lyrics.OllamaClient.warm
 
     writer = LyricsWriter(SlowLoad())
     captured: dict = {}
@@ -648,3 +650,40 @@ def test_warm_up_answers_at_once_and_loads_in_the_background(client, monkeypatch
     # nothing about the code.
     assert not finished, "it did not wait for the model"
     assert time.monotonic() - began < 3, "it did not wait for the model"
+
+
+def test_llamacpp_client_translates_the_openai_stream(monkeypatch) -> None:
+    import httpx
+
+    events = [
+        {"choices": [{"delta": {"content": "[Verse]\n"}, "finish_reason": None}]},
+        {"choices": [{"delta": {"content": "Hello"}, "finish_reason": None}]},
+        {"choices": [{"delta": {}, "finish_reason": "length"}]},
+        {"choices": [], "usage": {"completion_tokens": 42}},
+    ]
+    body = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["json"] = json.loads(request.content)
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda *a, **k: real(*a, transport=httpx.MockTransport(handler), **k),
+    )
+    client = lyrics.LlamaCppClient("http://127.0.0.1:1")
+
+    async def scenario():
+        return [c async for c in client.chat_stream(
+            "gemma-4-12b", [{"role": "user", "content": "x"}],
+            {"temperature": 0.9, "top_p": 0.95, "num_predict": 100},
+        )]
+
+    chunks = asyncio.run(scenario())
+    assert seen["path"] == "/v1/chat/completions"
+    assert seen["json"]["max_tokens"] == 100 and seen["json"]["stream"] is True
+    assert "".join(c.get("message", {}).get("content", "") for c in chunks) == "[Verse]\nHello"
+    assert chunks[-1] == {"done": True, "done_reason": "length", "eval_count": 42}

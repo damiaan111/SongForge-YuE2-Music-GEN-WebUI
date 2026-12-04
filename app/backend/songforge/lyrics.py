@@ -414,6 +414,21 @@ class OllamaClient:
             )
             response.raise_for_status()
 
+    async def warm(self, model: str) -> None:
+        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
+            # Same num_ctx as writing: a different context size makes
+            # Ollama reload the whole model on the first real request,
+            # which undid the warm-up in a real run.
+            response = await client.post(
+                f"{self.base_url}/api/chat",
+                json={
+                    "model": model, "messages": [], "keep_alive": "5m",
+                    "options": {"num_ctx": _CONTEXT_TOKENS},
+                },
+            )
+            if response.status_code >= 400:
+                raise LyricsUnavailable(_ollama_error(response.status_code, response.text, model))
+
     async def chat_stream(self, model: str, messages: list[dict], options: dict) -> AsyncIterator[dict]:
         payload = {
             "model": model,
@@ -437,6 +452,131 @@ class OllamaClient:
                         yield json.loads(line)
 
 
+class LlamaCppClient:
+    """The same interface as OllamaClient, for llama.cpp's ``llama-server``.
+
+    Writing goes through the OpenAI-compatible ``/v1/chat/completions``; the
+    stream is translated into Ollama-shaped chunks so LyricsWriter does not
+    care which server it talks to. In router mode (several models, loaded on
+    demand) ``/v1/models`` reports each model's state and ``/models/unload``
+    frees the GPU before a render. A single-model server cannot unload, so it
+    reports nothing as loaded and the render queue leaves it alone.
+    """
+
+    def __init__(self, base_url: str | None = None) -> None:
+        self.base_url = (base_url or get_config().ollama_url).rstrip("/")
+
+    async def _get(self, path: str, timeout: float = 3.0) -> dict:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(f"{self.base_url}{path}")
+            response.raise_for_status()
+            return response.json()
+
+    async def version(self) -> str | None:
+        try:
+            health = await self._get("/health", timeout=1.5)
+        except (httpx.HTTPError, ValueError):
+            return None
+        if health.get("status") not in ("ok", None):
+            return None
+        try:
+            build = (await self._get("/props", timeout=1.5)).get("build_info")
+        except (httpx.HTTPError, ValueError):
+            build = None
+        return f"llama.cpp {build}" if build else "llama.cpp"
+
+    async def _models(self) -> list[dict]:
+        return list((await self._get("/v1/models")).get("data", []))
+
+    async def installed_models(self) -> list[str]:
+        names: list[str] = []
+        for entry in await self._models():
+            names.append(entry.get("id", ""))
+            names.extend(a for a in entry.get("aliases") or [] if isinstance(a, str))
+        return [n for n in names if n]
+
+    async def loaded_models(self) -> list[dict]:
+        loaded = []
+        for entry in await self._models():
+            state = (entry.get("status") or {}).get("value")
+            if state in ("loaded", "loading"):
+                loaded.append({"name": entry.get("id"), "model": entry.get("id"), "size_vram": 0})
+        return loaded
+
+    async def unload(self, model: str) -> None:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(f"{self.base_url}/models/unload", json={"model": model})
+            response.raise_for_status()
+
+    async def warm(self, model: str) -> None:
+        # A one-token request: in router mode it loads the model on demand,
+        # on a single-model server it is simply answered.
+        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
+            response = await client.post(
+                f"{self.base_url}/v1/chat/completions",
+                json={"model": model, "max_tokens": 1,
+                      "messages": [{"role": "user", "content": "Hi"}]},
+            )
+            if response.status_code >= 400:
+                raise LyricsUnavailable(_llamacpp_error(response.status_code, response.text, model))
+
+    async def chat_stream(self, model: str, messages: list[dict], options: dict) -> AsyncIterator[dict]:
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "temperature": options.get("temperature", 0.9),
+            "top_p": options.get("top_p", 0.95),
+            "max_tokens": options.get("num_predict"),
+            # Thinking only delays the first word; see OllamaClient.chat_stream.
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        finish: str | None = None
+        completion_tokens = 0
+        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
+            async with client.stream(
+                "POST", f"{self.base_url}/v1/chat/completions", json=payload,
+            ) as response:
+                if response.status_code >= 400:
+                    body = (await response.aread()).decode("utf-8", "replace")
+                    raise LyricsUnavailable(_llamacpp_error(response.status_code, body, model))
+                async for line in response.aiter_lines():
+                    line = line.strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    event = json.loads(data)
+                    if event.get("error"):
+                        error = event["error"]
+                        yield {"error": error.get("message") if isinstance(error, dict) else error}
+                        return
+                    usage = event.get("usage") or {}
+                    if usage.get("completion_tokens"):
+                        completion_tokens = int(usage["completion_tokens"])
+                    for choice in event.get("choices") or []:
+                        text = (choice.get("delta") or {}).get("content") or ""
+                        if text:
+                            yield {"message": {"content": text}, "done": False}
+                        if choice.get("finish_reason"):
+                            finish = choice["finish_reason"]
+        yield {"done": True, "done_reason": finish or "stop", "eval_count": completion_tokens}
+
+
+def _llamacpp_error(status: int, body: str, model: str) -> str:
+    try:
+        error = json.loads(body).get("error", body)
+        detail = error.get("message", error) if isinstance(error, dict) else error
+    except (ValueError, AttributeError):
+        detail = body
+    if status in (400, 404) and "model" in str(detail).lower() and "not found" in str(detail).lower():
+        return (f"The lyrics model {model!r} is not available on the llama.cpp server. "
+                "Choose one of its models in Settings.")
+    return f"llama.cpp returned {status}: {detail}"
+
+
 def _ollama_error(status: int, body: str, model: str) -> str:
     try:
         detail = json.loads(body).get("error", body)
@@ -450,8 +590,8 @@ def _ollama_error(status: int, body: str, model: str) -> str:
 class LyricsWriter:
     """Coordinates the local model with the YuE2 queue."""
 
-    def __init__(self, client: OllamaClient | None = None) -> None:
-        self.client = client or OllamaClient()
+    def __init__(self, client: OllamaClient | LlamaCppClient | None = None) -> None:
+        self.client = client or make_client()
         self._lock = asyncio.Lock()
         self._warming = False
 
@@ -522,6 +662,11 @@ class LyricsWriter:
             yield LyricsPhase("loading", f"Loading {model} into the GPU...")
         async with self._lock:
             if await self.client.version() is None:
+                if isinstance(self.client, LlamaCppClient):
+                    raise LyricsUnavailable(
+                        f"The llama.cpp server at {self.client.base_url} is not answering. "
+                        "Start it, then try again."
+                    )
                 raise LyricsUnavailable(
                     "The lyrics writer (Ollama) is not running. Start SongForge again; "
                     "it starts Ollama when it is installed."
@@ -546,7 +691,7 @@ class LyricsWriter:
             truncated_output = False
             async for chunk in self.client.chat_stream(model, build_messages(request), options):
                 if chunk.get("error"):
-                    raise LyricsUnavailable(f"Ollama: {chunk['error']}")
+                    raise LyricsUnavailable(f"Lyrics model: {chunk['error']}")
                 text = (chunk.get("message") or {}).get("content") or ""
                 if text:
                     if not parts:
@@ -590,20 +735,7 @@ class LyricsWriter:
                 if await self.client.version() is None:
                     raise LyricsUnavailable("The local lyrics model is not running.")
                 started = time.monotonic()
-                async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
-                    # Same num_ctx as writing: a different context size makes
-                    # Ollama reload the whole model on the first real request,
-                    # which undid the warm-up in a real run.
-                    response = await client.post(
-                        f"{self.client.base_url}/api/chat",
-                        json={
-                            "model": model, "messages": [], "keep_alive": "5m",
-                            "options": {"num_ctx": _CONTEXT_TOKENS},
-                        },
-                    )
-                    if response.status_code >= 400:
-                        raise LyricsUnavailable(
-                            _ollama_error(response.status_code, response.text, model))
+                await self.client.warm(model)
                 return round(time.monotonic() - started, 1)
             finally:
                 self._warming = False
@@ -634,6 +766,12 @@ class LyricsWriter:
                 return True
             await asyncio.sleep(0.5)
         return False
+
+
+def make_client() -> OllamaClient | LlamaCppClient:
+    if get_config().lyrics_backend == "llamacpp":
+        return LlamaCppClient()
+    return OllamaClient()
 
 
 _writer: LyricsWriter | None = None
