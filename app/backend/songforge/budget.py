@@ -40,9 +40,10 @@ CHARS_PER_TOKEN = 3.5
 
 MAX_SECONDS = MUSIC_MAX_TOKENS / TOKENS_PER_SECOND
 # Past this much of the ceiling a render is worth warning about: a song that
-# comes out as long as the estimate allows (lyrics.ESTIMATE_SPREAD) would reach
-# the ceiling.
-TIGHT_FRACTION = 1 / (1 + ESTIMATE_SPREAD)
+# comes out as long as the estimate allows (lyrics.ESTIMATE_SPREAD) would land
+# within 5% of the ceiling. A song estimated at 4:44 has rendered to the full
+# six minutes.
+TIGHT_FRACTION = 0.95 / (1 + ESTIMATE_SPREAD)
 
 
 def estimate_tokens(text: str) -> int:

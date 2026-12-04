@@ -77,8 +77,8 @@ export default function LengthLearnPage() {
           </li>
           <li>
             <strong className="text-ink">Close to the limit</strong> - past
-            about 4:48. A song that comes out a quarter longer than estimated would
-            reach the ceiling, so the ending may still be cut.
+            about 4:34. A song that comes out a quarter longer than estimated would
+            all but reach the ceiling, so the ending may still be cut.
           </li>
           <li>
             <strong className="text-ink">Too long</strong> - the end of the

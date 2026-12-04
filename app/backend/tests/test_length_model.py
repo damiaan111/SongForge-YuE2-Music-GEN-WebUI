@@ -157,6 +157,7 @@ def test_the_meter_says_how_far_off_it_can_be() -> None:
 
 def test_a_song_that_could_reach_the_ceiling_is_flagged() -> None:
     """The long stress-test song: estimated under six minutes, rendered to the cap."""
-    assert seconds_for(17, 1787) * (1 + ESTIMATE_SPREAD) > budget.MAX_SECONDS * 0.98
-    lyrics = "\n\n".join(f"[Verse]\n{'a' * 124}" for _ in range(18))
-    assert budget.estimate("prog rock", lyrics).verdict == "tight"
+    assert seconds_for(17, 1787) > budget.MAX_SECONDS * budget.TIGHT_FRACTION
+    lyrics = "\n\n".join(f"[Verse]\n{'a' * 105}" for _ in range(17))
+    result = budget.estimate("prog rock", lyrics)
+    assert result.verdict == "tight" and "may still be cut" in result.detail
