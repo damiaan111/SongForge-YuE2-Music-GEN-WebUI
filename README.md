@@ -141,7 +141,7 @@ memory.
 | Hardware | Status |
 | --- | --- |
 | NVIDIA, 12 GB or more — Windows | **Tested end to end** on an RTX 3060 12 GB: clean install, render, every screen. 24 GB is what YuE2 upstream asks for; 12 GB works with AR offload and memory-efficient attention, which setup switches on for you. |
-| NVIDIA, 12 GB or more — Linux | Same code path, covered by the automated tests on every change, but no render has been verified on a physical Linux machine. Reports welcome. |
+| NVIDIA, 12 GB or more — Linux | **Rendered by a contributor** on an RTX 5090 (32 GB) with the settings setup chose: a 2:51 song in about 54 seconds, peaking near 9.6 GiB of GPU memory ([report](https://github.com/damiaan111/SongForge-YuE2-Music-GEN-WebUI/pull/2#issuecomment-7255764454)). Not yet rendered on Linux by the maintainers, and not on a 12 GB card. More reports welcome. |
 | NVIDIA, 8–10 GB | Installs and runs; expect out-of-memory errors on longer songs. Keep lyrics short. |
 | NVIDIA RTX 40 and 50 series | Same settings as the row for their memory size. These cards can also run YuE2's experimental `fp8` mode; it is off by default and can be chosen in Settings. |
 | Apple Silicon (M-series) | **Experimental.** Setup installs the Metal build and the start script is the same one Linux uses, but nothing has been rendered on a Mac by the maintainers. 16 GB of memory is a practical minimum. |
