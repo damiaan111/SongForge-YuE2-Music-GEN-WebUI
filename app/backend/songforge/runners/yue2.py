@@ -159,6 +159,21 @@ _PLACEHOLDER_NAMES = frozenset({
 # text. Composing them here keeps the user's own style_prompt unmodified in the
 # project, while runner-command.txt records exactly what the model was sent.
 _INSTRUMENTAL_DIRECTIVE = "instrumental, no vocals, no singing, no lyrics"
+_INSTRUMENTAL_DIRECTIVE_TAGS = frozenset(
+    tag.strip().casefold() for tag in _INSTRUMENTAL_DIRECTIVE.split(",")
+)
+
+
+def _is_contradictory_vocal_tag(tag: str) -> bool:
+    """True when a single comma-separated tag asks for singing/vocals.
+
+    Negative exclusions such as "no vocal chops" or "no backing vocals" agree
+    with instrumental mode and must be kept rather than dropped.
+    """
+    lowered = tag.strip().casefold()
+    if "vocal" not in lowered:
+        return False
+    return not lowered.startswith(("no ", "without "))
 
 
 def _read_yue2_text(path: Path) -> str:
@@ -253,7 +268,22 @@ def compose_style(request: GenerationRequest) -> str:
     being appended to it, and the language is written as a plain tag
     ("Portuguese") rather than a sentence fragment ("sung in Portuguese"),
     which is the form the model was trained on.
+
+    For instrumentals there is no lyric language or singer, so both are
+    omitted; the instrumental directive leads the prompt where tag weight is
+    highest, and only individual contradictory vocal tags inside style_prompt
+    are stripped (never the whole style_prompt).
     """
+    if request.instrumental:
+        kept = [
+            tag
+            for raw in request.style_prompt.split(",")
+            if (tag := raw.strip())
+            and not _is_contradictory_vocal_tag(tag)
+            and tag.casefold() not in _INSTRUMENTAL_DIRECTIVE_TAGS
+        ]
+        return ", ".join([_INSTRUMENTAL_DIRECTIVE, *kept])
+
     parts: list[str] = []
     # Written as a name whatever was stored: "en" in the first, most heavily
     # weighted position told the model nothing. See languages.py.
@@ -263,11 +293,6 @@ def compose_style(request: GenerationRequest) -> str:
     if request.vocal_preference and request.vocal_preference.strip():
         parts.append(request.vocal_preference.strip())
     parts.append(request.style_prompt.strip())
-    if request.instrumental:
-        # Last, so it is the most recent qualifier the model reads, and drop any
-        # vocal description that would contradict it.
-        parts = [p for p in parts if p and "vocal" not in p.casefold()]
-        parts.append(_INSTRUMENTAL_DIRECTIVE)
     return ", ".join(p for p in parts if p)
 
 

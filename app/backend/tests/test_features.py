@@ -61,7 +61,34 @@ def test_instrumental_drops_contradictory_vocal_wording() -> None:
     )
     style = compose_style(request)
     assert "instrumental" in style.lower()
+    assert "soft piano" in style
     assert "vocal," not in style.lower().replace("no vocals,", "")
+
+
+def test_instrumental_preserves_negative_vocal_tags_and_sibling_tags() -> None:
+    """A tag like 'no vocal chops' must not wipe the rest of style_prompt."""
+    request = GenerationRequest(
+        project_id="p", version_number=1,
+        style_prompt="dark techno, 134 bpm, no vocal chops",
+        lyrics="", instrumental=True,
+    )
+    style = compose_style(request)
+    assert "dark techno" in style
+    assert "134 bpm" in style
+    assert "no vocal chops" in style
+
+
+def test_instrumental_omits_language_and_leads_with_directive() -> None:
+    """Instrumentals have no lyric language; leading with instrumental gives it top weight."""
+    request = GenerationRequest(
+        project_id="p", version_number=1,
+        style_prompt="ambient guitar, 90 bpm",
+        lyrics="", instrumental=True, language="English",
+    )
+    style = compose_style(request)
+    assert "English" not in style
+    assert style.startswith("instrumental, no vocals, no singing, no lyrics, ")
+    assert style.endswith("ambient guitar, 90 bpm")
 
 
 def test_language_and_vocal_reach_the_model() -> None:

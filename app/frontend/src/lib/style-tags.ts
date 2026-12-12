@@ -82,18 +82,37 @@ export function composeStyle(draft: StyleDraft): string {
   return parts.join(", ");
 }
 
+const INSTRUMENTAL_DIRECTIVE = "instrumental, no vocals, no singing, no lyrics";
+const INSTRUMENTAL_DIRECTIVE_TAGS = new Set(
+  INSTRUMENTAL_DIRECTIVE.split(",").map((tag) => tag.trim().toLowerCase()),
+);
+
+function isContradictoryVocalTag(tag: string): boolean {
+  const lowered = tag.trim().toLowerCase();
+  if (!lowered.includes("vocal")) return false;
+  return !lowered.startsWith("no ") && !lowered.startsWith("without ");
+}
+
 /** What the composed tags will look like once the backend has prefixed its own. */
 export function previewStyle(
   draft: StyleDraft,
   context: { language?: string; vocal?: string; instrumental?: boolean },
 ): string {
-  const parts = [context.language?.trim(), context.vocal?.trim(), composeStyle(draft)];
-  const style = parts.filter(Boolean).join(", ");
-  if (!context.instrumental) return style;
-  const kept = style
-    .split(", ")
-    .filter((part) => part && !part.toLowerCase().includes("vocal"));
-  return [...kept, "instrumental, no vocals, no singing, no lyrics"].join(", ");
+  const composed = composeStyle(draft);
+  if (context.instrumental) {
+    const kept = composed
+      .split(",")
+      .map((part) => part.trim())
+      .filter(
+        (part) =>
+          part &&
+          !isContradictoryVocalTag(part) &&
+          !INSTRUMENTAL_DIRECTIVE_TAGS.has(part.toLowerCase()),
+      );
+    return [INSTRUMENTAL_DIRECTIVE, ...kept].join(", ");
+  }
+  const parts = [context.language?.trim(), context.vocal?.trim(), composed];
+  return parts.filter(Boolean).join(", ");
 }
 
 export interface StyleCheck {
@@ -134,6 +153,6 @@ export function styleChecklist(
     },
   ];
   return context.instrumental
-    ? checks.filter((check) => check.label !== "Vocal")
+    ? checks.filter((check) => check.label !== "Vocal" && check.label !== "Language")
     : checks;
 }
